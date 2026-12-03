@@ -28,7 +28,7 @@
 
 #include <cmath>
 
-using cutefish::i18n::tr;
+using nord::i18n::tr;
 
 namespace fm {
 

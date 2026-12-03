@@ -27,7 +27,7 @@
 #include <filesystem>
 #include <map>
 
-using namespace cutefish;
+using namespace nord;
 using fm::FolderModel;
 using fmtest::runUntil;
 using fmtest::TemporaryDir;

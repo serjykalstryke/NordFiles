@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace cutefish::ui {
+namespace nord::ui {
 class Application;
 class TrustedConnection;
 }

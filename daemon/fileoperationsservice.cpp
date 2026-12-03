@@ -12,9 +12,9 @@
 
 #include <algorithm>
 
-using namespace cutefish;
+using namespace nord;
 using base::dbus::ObjectPath;
-using cutefish::i18n::tr;
+using nord::i18n::tr;
 
 static void later(std::chrono::milliseconds delay, std::function<void()> action)
 {

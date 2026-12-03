@@ -8,6 +8,7 @@
 #include "base/url.h"
 #include "ui/application.h"
 #include "ui/color_provider.h"
+#include "ui/control_renderer.h"
 #include "ui/combo_box.h"
 #include "ui/font_file.h"
 #include "ui/glyph_run.h"
@@ -29,9 +30,9 @@
 #include <algorithm>
 #include <cmath>
 
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
-using cutefish::i18n::trn;
+using nord::i18n::format;
+using nord::i18n::tr;
+using nord::i18n::trn;
 
 namespace fm {
 
@@ -99,7 +100,7 @@ public:
     }
 
     ui::SizeF sizeHint() const override { return {std::min(220.0, m_label->sizeHint().width + 24), 26}; }
-    ui::RectF visualRect() const override { return ui::window_controls::visualRect(localRect(), {}); }
+    ui::RectF visualRect() const override { return ui::View::visualRect(); }
     bool acceptsPointer() const override { return true; }
 
     std::function<void()> onClicked;
@@ -118,14 +119,16 @@ protected:
         const ui::Window* window = this->window();
         const bool dark = window ? window->headerDarkMode() : ui::Theme::current().darkMode;
         const ui::RectF bounds = localRect();
-        ui::window_controls::paintGroupPlate(painter, bounds, dark);
-        if (!isEnabled() || (!m_pressed && !isHovered()))
-            return;
-        painter.save();
-        painter.clipRoundedRect(bounds, bounds.height / 2);
-        const ui::Color overlay = dark ? ui::Color::rgb(0xFFFFFF) : ui::Color::rgb(0x000000);
-        painter.fillRect(bounds, overlay.withAlpha(m_pressed ? 0.08 : 0.04));
-        painter.restore();
+        const ui::ButtonRenderState state{
+            .enabled = isEnabled(),
+            .hovered = isHovered(),
+            .pressed = m_pressed,
+            .focused = false
+        };
+
+        ui::controlRenderersFor(ui::Theme::current()).paintButton(
+            painter, bounds, state,
+            ui::ColorProvider::forMode(dark));
     }
 
     void hoverChanged() override { requestPaint(); }

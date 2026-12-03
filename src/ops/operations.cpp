@@ -14,7 +14,7 @@ namespace fm {
 
 using base::dbus::Variant;
 using base::dbus::VariantMap;
-using cutefish::i18n::tr;
+using nord::i18n::tr;
 
 static constexpr char kService[] = "org.cutefish.FileOperations";
 static constexpr char kManagerPath[] = "/org/cutefish/FileOperations";

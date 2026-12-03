@@ -24,7 +24,7 @@
 
 #include <filesystem>
 
-using namespace cutefish;
+using namespace nord;
 using fmtest::runUntil;
 
 namespace {

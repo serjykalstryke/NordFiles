@@ -20,7 +20,7 @@
 
 #include <algorithm>
 
-using cutefish::i18n::tr;
+using nord::i18n::tr;
 
 namespace fm {
 

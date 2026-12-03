@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace cutefish::base {
+namespace nord::base {
 class Settings;
 }
 

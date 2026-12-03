@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace cutefish::files {
+namespace nord::files {
 class Task;
 struct TaskRequest;
 }
@@ -23,9 +23,9 @@ class ArchiveJob;
 class DaemonTask
 {
 public:
-    DaemonTask(cutefish::base::dbus::Connection *bus, std::string objectPath, cutefish::files::Task *task);
+    DaemonTask(nord::base::dbus::Connection *bus, std::string objectPath, nord::files::Task *task);
     // operation 0 compresses, 1 extracts.
-    DaemonTask(cutefish::base::dbus::Connection *bus, std::string objectPath, int operation,
+    DaemonTask(nord::base::dbus::Connection *bus, std::string objectPath, int operation,
                std::vector<std::string> sources, std::string outputPath);
     ~DaemonTask();
 
@@ -51,23 +51,23 @@ public:
 
     void cancel();
 
-    cutefish::base::Signal<> finished;
+    nord::base::Signal<> finished;
 
 private:
     void initialize();
     void addMembers();
-    void changed(const cutefish::base::dbus::VariantMap &update);
+    void changed(const nord::base::dbus::VariantMap &update);
     void passwordSettled();
-    cutefish::base::dbus::VariantMap snapshot();
+    nord::base::dbus::VariantMap snapshot();
 
     std::string m_objectPath;
-    cutefish::files::Task *m_task = nullptr;
+    nord::files::Task *m_task = nullptr;
     std::unique_ptr<ArchiveJob> m_archive;
-    cutefish::base::dbus::Object m_object;
-    cutefish::base::dbus::VariantMap m_snapshot;
+    nord::base::dbus::Object m_object;
+    nord::base::dbus::VariantMap m_snapshot;
     bool m_finished = false;
     bool m_outcomeRead = false;
     std::function<void()> m_outcomeReadCallback;
-    std::vector<cutefish::base::Subscription> m_subscriptions;
+    std::vector<nord::base::Subscription> m_subscriptions;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };

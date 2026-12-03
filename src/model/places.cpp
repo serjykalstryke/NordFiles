@@ -27,10 +27,10 @@ namespace fm {
 
 using base::dbus::Variant;
 using base::dbus::VariantMap;
-using cutefish::base::paths::UserDirectory;
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
-using cutefish::i18n::trNoop;
+using nord::base::paths::UserDirectory;
+using nord::i18n::format;
+using nord::i18n::tr;
+using nord::i18n::trNoop;
 
 static constexpr const char* kFavorites = trNoop("Favorites");
 static constexpr const char* kLocations = trNoop("Locations");

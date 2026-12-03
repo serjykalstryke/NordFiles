@@ -19,7 +19,7 @@
 #include <sys/stat.h>
 #include <thread>
 
-using namespace cutefish::base;
+using namespace nord::base;
 using dbus::Variant;
 using dbus::VariantMap;
 using fmtest::noise;

@@ -31,10 +31,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
-using cutefish::i18n::trc;
-using cutefish::i18n::trn;
+using nord::i18n::format;
+using nord::i18n::tr;
+using nord::i18n::trc;
+using nord::i18n::trn;
 
 namespace fm {
 

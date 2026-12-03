@@ -10,7 +10,7 @@ target_compile_definitions(mountd-tests PRIVATE FIXTURE_DIR="${CMAKE_CURRENT_SOU
 gtest_discover_tests(mountd-tests)
 
 add_executable(fileoperationsdaemon-tests fileoperationsdaemon_test.cpp)
-target_link_libraries(fileoperationsdaemon-tests PRIVATE Cutefish::ToolkitBase PkgConfig::LibArchive GTest::gtest_main)
+target_link_libraries(fileoperationsdaemon-tests PRIVATE Nord::ToolkitBase PkgConfig::LibArchive GTest::gtest_main)
 target_compile_definitions(fileoperationsdaemon-tests PRIVATE
     FILEMANAGER_DAEMON="$<TARGET_FILE:cutefish-filemanager-daemon>")
 add_dependencies(fileoperationsdaemon-tests cutefish-filemanager-daemon)

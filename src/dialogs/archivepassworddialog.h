@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-namespace cutefish::ui {
+namespace nord::ui {
 class DialogWindow;
 class Window;
 }

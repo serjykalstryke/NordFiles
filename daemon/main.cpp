@@ -11,7 +11,7 @@
 
 #include <cstdio>
 
-using namespace cutefish;
+using namespace nord;
 
 int main()
 {

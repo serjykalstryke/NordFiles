@@ -3,19 +3,19 @@
 
 #pragma once
 
-namespace cutefish::base {
+namespace nord::base {
 }
 
-namespace cutefish::ui {
+namespace nord::ui {
 }
 
-namespace cutefish::files {
+namespace nord::files {
 }
 
 namespace fm {
 
-namespace base = ::cutefish::base;
-namespace ui = ::cutefish::ui;
-namespace files = ::cutefish::files;
+namespace base = ::nord::base;
+namespace ui = ::nord::ui;
+namespace files = ::nord::files;
 
 } // namespace fm

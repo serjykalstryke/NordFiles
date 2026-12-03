@@ -20,7 +20,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-using namespace cutefish::base;
+using namespace nord::base;
 
 static int s_quitFd = -1;
 
@@ -33,7 +33,7 @@ static void requestQuit(int)
 int main()
 {
     Locale::setProcessLocale();
-    cutefish::i18n::setDomain("cutefish-filemanager");
+    nord::i18n::setDomain("cutefish-filemanager");
     // One instance per user: a second one, started on a private bus by a test, would
     // take the first one's mounts for leftovers and detach them.
     const std::string lockPath = paths::runtimeDirectory() + "/cutefish-mountd.lock";

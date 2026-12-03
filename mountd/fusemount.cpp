@@ -14,8 +14,8 @@
 #include <filesystem>
 #include <unistd.h>
 
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
+using nord::i18n::format;
+using nord::i18n::tr;
 
 static FuseMount *current()
 {
@@ -262,7 +262,7 @@ FuseMount::~FuseMount()
 // Commas separate mount options, so the source shown in the mount table escapes them.
 static std::string optionValue(const std::string &value)
 {
-    using cutefish::base::strings::replaceAll;
+    using nord::base::strings::replaceAll;
     return replaceAll(replaceAll(value, "\\", "\\\\"), ",", "\\,");
 }
 
@@ -312,7 +312,7 @@ bool FuseMount::stop(bool force, std::string *message)
         arguments.push_back("-z");
     arguments.push_back(m_mountPoint);
 
-    cutefish::base::Process fusermount;
+    nord::base::Process fusermount;
     int exitCode = -1;
     fusermount.onFinished = [&exitCode](int code, bool crashed) {
         exitCode = crashed ? -1 : code;
@@ -320,7 +320,7 @@ bool FuseMount::stop(bool force, std::string *message)
     if (!fusermount.start("fusermount3", arguments) || !fusermount.waitForFinished(std::chrono::seconds(10))
         || exitCode != 0) {
         if (message)
-            *message = std::string(cutefish::base::strings::trimmed(fusermount.standardError()));
+            *message = std::string(nord::base::strings::trimmed(fusermount.standardError()));
         return false;
     }
 

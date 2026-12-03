@@ -21,7 +21,7 @@
 #include <filesystem>
 #include <memory>
 
-using namespace cutefish;
+using namespace nord;
 using fmtest::runUntil;
 
 extern ui::Application* s_app;

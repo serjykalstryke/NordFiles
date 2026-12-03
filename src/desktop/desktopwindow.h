@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace cutefish::ui {
+namespace nord::ui {
 struct KeyEvent;
 class Menu;
 class TrustedConnection;

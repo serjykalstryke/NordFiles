@@ -22,9 +22,9 @@
 #include <thread>
 #include <unistd.h>
 
-using namespace cutefish::base;
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
+using namespace nord::base;
+using nord::i18n::format;
+using nord::i18n::tr;
 
 static std::unique_ptr<Backend> createBackend(const RemoteUrl &url)
 {

@@ -24,7 +24,7 @@
 #include <filesystem>
 #include <sys/stat.h>
 
-using namespace cutefish;
+using namespace nord;
 using fmtest::runUntil;
 using fmtest::TemporaryDir;
 

@@ -15,7 +15,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
-using cutefish::i18n::tr;
+using nord::i18n::tr;
 
 namespace fm {
 

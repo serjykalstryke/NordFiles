@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-using namespace cutefish;
+using namespace nord;
 using base::dbus::Connection;
 using base::dbus::MethodCall;
 using base::dbus::Variant;

@@ -16,7 +16,7 @@
 #include <cstdlib>
 #include <unistd.h>
 
-using namespace cutefish;
+using namespace nord;
 
 enum class Request {
     Open,

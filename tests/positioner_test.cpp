@@ -17,7 +17,7 @@
 #include <filesystem>
 #include <set>
 
-using namespace cutefish;
+using namespace nord;
 using fm::FolderModel;
 using fm::Positioner;
 using fmtest::runUntil;

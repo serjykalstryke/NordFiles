@@ -18,8 +18,8 @@
 #include <algorithm>
 #include <cmath>
 
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
+using nord::i18n::format;
+using nord::i18n::tr;
 
 namespace fm {
 

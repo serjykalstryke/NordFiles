@@ -8,7 +8,7 @@
 
 #include <map>
 
-using namespace cutefish::base;
+using namespace nord::base;
 
 static const char s_service[] = "org.freedesktop.secrets";
 static const char s_servicePath[] = "/org/freedesktop/secrets";

@@ -7,7 +7,7 @@
 
 #include <gtest/gtest.h>
 
-using namespace cutefish;
+using namespace nord;
 
 TEST(MtpMonitorTest, DeviceBackWithinTheDelayStartsANewSession)
 {

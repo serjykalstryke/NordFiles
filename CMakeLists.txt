@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(GNUInstallDirs)
 include(CTest)
 
-find_package(CutefishToolkit REQUIRED)
+find_package(NordToolkit REQUIRED)
 find_package(CutefishFiles REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
@@ -50,7 +50,7 @@ add_library(mountd-core STATIC
 target_include_directories(mountd-core PUBLIC mountd)
 target_include_directories(mountd-core PUBLIC ${LZFSE_INCLUDE_DIR})
 target_link_libraries(mountd-core PUBLIC
-    Cutefish::ToolkitBase
+    Nord::ToolkitBase
     PkgConfig::Fuse3
     PkgConfig::LibSsh
     PkgConfig::SmbClient
@@ -89,7 +89,7 @@ add_library(fileoperations-core STATIC
     daemon/fileoperationsservice.cpp
 )
 target_include_directories(fileoperations-core PUBLIC ${PROJECT_SOURCE_DIR} daemon ${LIBZIP_INCLUDE_DIR})
-target_link_libraries(fileoperations-core PUBLIC Cutefish::ToolkitBase Cutefish::Files ${LIBZIP_LIBRARY}
+target_link_libraries(fileoperations-core PUBLIC Nord::ToolkitBase Cutefish::Files ${LIBZIP_LIBRARY}
                       PkgConfig::LibArchive)
 
 add_executable(cutefish-filemanager-daemon daemon/main.cpp)
@@ -127,7 +127,7 @@ add_library(fm-core STATIC
     src/ops/operations.cpp
 )
 target_include_directories(fm-core PUBLIC src)
-target_link_libraries(fm-core PUBLIC Cutefish::Toolkit Cutefish::Files Cutefish::FilesThumbnails)
+target_link_libraries(fm-core PUBLIC Nord::Toolkit Cutefish::Files Cutefish::FilesThumbnails)
 
 # The browser window, its views and dialogs.
 add_library(fm-ui STATIC
@@ -180,7 +180,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.FileManager1.service
         DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 install(FILES data/60-cutefish-filemanager.rules DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/rules.d)
 
-cutefish_add_translations(cutefish-filemanager SOURCES src daemon mountd
+nord_add_translations(cutefish-filemanager SOURCES src daemon mountd
                           DESKTOP_FILES data/cutefish-filemanager.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-filemanager.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
