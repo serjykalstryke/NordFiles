@@ -10,6 +10,7 @@
 #include "ui/label.h"
 #include "ui/cell_layout.h"
 #include "ui/theme.h"
+#include "ui/window_controls.h"
 
 #include <algorithm>
 #include <dirent.h>
@@ -97,7 +98,8 @@ PropertiesDialog::PropertiesDialog(FileItemList items)
                 }
             });
 
-    setHeader(40, 4);
+    // A title bar for the window controls, their first centre 16 in.
+    setHeader(ui::window_controls::kDialogHeaderHeight, 0);
     setPadding(kLargeSpacing * 1.5, kSmallSpacing, kLargeSpacing * 2 - kSmallSpacing);
     setContentFactory([this] { return createContent(); }, 0, 0);
     onCloseRequested = [this] {
@@ -137,7 +139,7 @@ std::unique_ptr<ui::View> PropertiesDialog::createContent()
     std::vector<Row> rows = {
         {trNoop("Type:"), m_mimeType},
         {trNoop("Location:"), m_location, true},
-        {trNoop("Size:"), m_size.empty() ? std::string(tr("Calculating...")) : m_size, false, true},
+        {trNoop("Size:"), m_size.empty() ? std::string(tr("Calculating…")) : m_size, false, true},
         {trNoop("Created:"), m_created},
         {trNoop("Modified:"), m_modified},
         {trNoop("Accessed:"), m_accessed},

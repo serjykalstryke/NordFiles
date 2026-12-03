@@ -175,6 +175,14 @@ bool launchFile(const std::string& path)
     return startCommand({path});
 }
 
+bool canGetBundleRunner()
+{
+    base::dbus::Proxy offer(base::dbus::Connection::session(), "org.cutefish.Services",
+                            "/org/cutefish/Services/BundleRunner", "org.cutefish.Services.BundleRunner");
+    offer.setTimeout(std::chrono::seconds(5));
+    return offer.property<bool>("installable").value_or(false);
+}
+
 bool isTrusted(const std::string& path)
 {
     if (!isDesktopFile(path))
@@ -228,8 +236,12 @@ void launchTerminal(const std::string& folder)
             }
         }
     }
+    // A bundle opens the folder as a document, in a window there; its
+    // working directory is not the shell's.
     if (terminal)
-        startCommand(terminal->commandForArguments({}), folder, terminal->id);
+        startCommand(terminal->commandForArguments(terminal->bundle ? std::vector<std::string>{folder}
+                                                                    : std::vector<std::string>{}),
+                     folder, terminal->id);
 }
 
 } // namespace fm::launcher

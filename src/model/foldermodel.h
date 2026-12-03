@@ -39,6 +39,8 @@ public:
     virtual void confirmLaunch(const std::string& path) = 0;
     // A message in the window, for a few seconds.
     virtual void notify(const std::string& message) = 0;
+    // The volume of a disk image just opened, in the window the image arranges.
+    virtual void openDiskImageWindow(const std::string& path) { openFolders({path}); }
 };
 
 // One folder as a view shows it: its listing sorted, the selection, the
@@ -69,6 +71,10 @@ public:
 
     void setHost(FolderModelHost* host) { m_host = host; }
     bool isDesktop() const { return m_isDesktop; }
+    // Folders opened here, and the enclosing one, open in windows of their
+    // own, as on the desktop.
+    void setOpensFoldersInWindows(bool inWindows);
+    bool opensFoldersInWindows() const { return m_isDesktop || m_foldersInWindows; }
 
     // Rows.
     int count() const { return m_contents.count(); }
@@ -194,12 +200,16 @@ public:
     void openInNewTab();
     void compressSelected();
     void extractSelectedArchive();
+    // Extracts a local archive beside itself and selects the result, the way
+    // opening it in the folder does.
+    void extractArchive(const std::string& path);
     void cancelArchive();
     void answerArchivePassword(uint32_t request, const std::string& password);
     void undo();
     void redo();
     bool openWithApplication(const std::string& desktopFile) const;
     static bool supportSetAsWallpaper(const std::string& mimeType);
+    static bool isArchiveFile(const std::string& path);
 
     // The running archive job, for its password prompt.
     bool archiveBusy() const { return m_archive != nullptr; }
@@ -212,6 +222,10 @@ public:
     // Drops: the folder of row, or the folder shown for -1.
     std::string dropTargetUrl(int row) const;
     bool canDropUrls(const std::vector<std::string>& urls, int row, uint32_t action) const;
+    // The copy and move out of sourceActions such a drop may take, as a
+    // ui::dropActions() answer preferring a move within one volume and a
+    // copy to another; NoAction when it takes neither.
+    uint32_t dropActions(const std::vector<std::string>& urls, int row, uint32_t sourceActions) const;
     // action is a ui::DropAction; x and y where it landed in the view, for the desktop.
     void drop(const std::vector<std::string>& urls, int row, uint32_t action, int x, int y);
     // A drag of the selection out of this view is running.
@@ -267,6 +281,7 @@ private:
     void contentsChanged(const ContentsChange& change);
     void updateNeedSelectUrls();
     void rememberNewDocumentPosition(const std::string& name);
+    void extractArchive(const FileItem& file);
     void startArchive(OperationTaskPtr task, const std::string& operation, const std::string& outputPath);
     void archiveFinished(bool success, bool canceled, const std::string& outputPath);
     // Mounts the image through cutefish-mountd; its volume shows in the sidebar.
@@ -282,6 +297,7 @@ private:
 
     FolderModelHost* m_host;
     const bool m_isDesktop;
+    bool m_foldersInWindows = false;
     DirectoryLister m_lister;
     FolderContents m_contents;
     FolderSizeCache m_folderSizes;

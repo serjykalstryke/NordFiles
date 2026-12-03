@@ -4,8 +4,8 @@
 #include "views/colors.h"
 #include "views/folderwindow.h"
 #include "core/preferences.h"
-#include "core/shortcutconvention.h"
 #include "views/folderview.h"
+#include "views/gridview.h"
 #include "dialogs/archivepasswordprompt.h"
 #include "views/foldermenu.h"
 #include "views/pathbar.h"
@@ -20,15 +20,20 @@
 #include "ui/progress_bar.h"
 #include "ui/dialog_window.h"
 #include "ui/header_button.h"
+#include "ui/header_button_group.h"
 #include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/menu.h"
+#include "ui/navigation_buttons.h"
 #include "ui/painter.h"
+#include "ui/shortcut_convention.h"
+#include "ui/sidebar_divider.h"
 #include "ui/cell_layout.h"
 #include "ui/theme.h"
 #include "ui/toast.h"
 #include "ui/drag.h"
 #include "ui/window.h"
+#include "ui/window_controls.h"
 #include "ui/window_header.h"
 #include "ui/window_tab_bar.h"
 
@@ -48,9 +53,14 @@ static constexpr double kLargeSpacing = 12;
 static constexpr double kButtonSize = 32;
 static constexpr double kHeaderEndMargin = 19.0 / 3;
 static constexpr double kButtonsTopMargin = 4;
+// From the sidebar's edge to the back and forward plate.
+static constexpr double kNavigationStart = 10;
 static constexpr double kBarHeight = 34;
 static constexpr double kMinimumWidth = 600;
 static constexpr double kMinimumContentWidth = kMinimumWidth - SideBar::kDefaultWidth;
+// A disk image's window when its image keeps no arrangement.
+static constexpr ui::SizeF kDiskImageContentSize {640, 400};
+static constexpr ui::SizeF kMinimumDiskImageSize {320, 200};
 static constexpr double kNewTabButtonSize = 28;
 // From the track's end and from the window's edge to the button.
 static constexpr double kNewTabStartGap = 2;
@@ -259,113 +269,100 @@ private:
 };
 
 // The header's own part: back, forward, the path bar and search, from the
-// sidebar's edge.
+// sidebar's edge; in a disk image's window, the volume's name alone.
 class HeaderRow : public ui::View
 {
 public:
-    HeaderRow()
+    explicit HeaderRow(ui::WindowHeader* header)
+        : m_header(header)
     {
-        back = addChild<ui::HeaderButton>(std::string(), kButtonSize);
-        back->setGlyph("chevron-left", 16);
+        navigation = addChild<ui::NavigationButtons>();
+        back = navigation->back();
         back->setName("backButton");
-        forward = addChild<ui::HeaderButton>(std::string(), kButtonSize);
-        forward->setGlyph("chevron-right", 16);
+        forward = navigation->forward();
         forward->setName("forwardButton");
         pathBar = addChild<PathBar>();
-        search = addChild<ui::HeaderButton>(std::string(), kButtonSize);
-        search->setGlyph("search", 16);
+        searchPlate = addChild<ui::HeaderButtonGroup>();
+        search = searchPlate->addButton("search");
         search->setName("searchButton");
-        for (ui::HeaderButton* button : {back, forward, search})
-            button->setPlateAlphas({0.17, 0.26}, {0.21, 0.15});
+        title = addChild<ui::Label>();
+        title->setName("windowTitle");
+        title->setWeight(700);
+        title->setElide(ui::Label::Elide::Middle);
+        title->setVisible(false);
     }
 
+    void setTitleOnly(bool titleOnly)
+    {
+        m_titleOnly = titleOnly;
+        navigation->setVisible(!titleOnly);
+        pathBar->setVisible(!titleOnly);
+        searchPlate->setVisible(!titleOnly);
+        title->setVisible(titleOnly);
+        requestLayout();
+    }
+
+    ui::NavigationButtons* navigation;
     ui::HeaderButton* back;
     ui::HeaderButton* forward;
     PathBar* pathBar;
+    ui::HeaderButtonGroup* searchPlate;
     ui::HeaderButton* search;
+    ui::Label* title;
     double sidebarWidth = SideBar::kDefaultWidth;
 
 protected:
     void layout() override
     {
-        const double spacing = 1;
-        double x = sidebarWidth + kSmallSpacing * 1.5;
-        const double right = geometry().width;
-        back->setGeometry({x, kButtonsTopMargin, kButtonSize, kButtonSize});
-        x += kButtonSize + spacing;
-        forward->setGeometry({x, kButtonsTopMargin, kButtonSize, kButtonSize});
-        x += kButtonSize + spacing;
-        // The end margin lines the search glyph up with the tab bar's "+" below.
-        const double end = right - kHeaderEndMargin;
-        search->setGeometry({end - kButtonSize, kButtonsTopMargin, kButtonSize, kButtonSize});
-        const double pathEnd = end - kButtonSize - spacing;
-        pathBar->setGeometry({x, kButtonsTopMargin, std::max(0.0, pathEnd - x), kButtonSize});
-    }
-};
-
-// The sidebar's edge, which resizes it; a double click puts it back to the
-// default width.
-class SidebarDivider : public ui::View
-{
-public:
-    static constexpr double kWidth = 9;
-
-    // The width being dragged to, and when the drag ends, the width kept.
-    std::function<void(double width)> onResized;
-    std::function<void(double width)> onFinished;
-    double width = SideBar::kDefaultWidth;
-
-    bool acceptsPointer() const override { return true; }
-    ui::CursorShape cursorShape() const override { return ui::CursorShape::ResizeHorizontal; }
-
-protected:
-    void pointerPress(const ui::PointerEvent& event) override
-    {
-        if (event.button != ui::MouseButton::Left)
-            return;
-        if (event.clickCount == 2) {
-            m_dragging = false;
-            if (onFinished)
-                onFinished(SideBar::kDefaultWidth);
+        if (m_titleOnly) {
+            layoutTitle();
             return;
         }
-        m_dragging = true;
-        m_startWidth = width;
-        m_startX = mapToWindow(event.position).x;
-    }
-
-    void pointerMove(const ui::PointerEvent& event) override
-    {
-        if (!m_dragging || !onResized)
-            return;
-        onResized(clamped(m_startWidth + mapToWindow(event.position).x - m_startX));
-    }
-
-    void pointerRelease(const ui::PointerEvent& event) override
-    {
-        if (!m_dragging)
-            return;
-        m_dragging = false;
-        if (onFinished)
-            onFinished(clamped(m_startWidth + mapToWindow(event.position).x - m_startX));
+        double x = sidebarWidth + kNavigationStart;
+        const double right = geometry().width;
+        // The plate is centred on the window controls' line.
+        const ui::SizeF plate = navigation->sizeHint();
+        navigation->setGeometry({x, kButtonsTopMargin + (kButtonSize - plate.height) / 2, plate.width,
+                                 plate.height});
+        x += plate.width + ui::window_controls::kSpacing;
+        // The end margin lines the search glyph up with the tab bar's "+" below.
+        const double end = right - kHeaderEndMargin;
+        const ui::SizeF searchPlateSize = searchPlate->sizeHint();
+        const double searchX = end - (kButtonSize + searchPlateSize.width) / 2;
+        searchPlate->setGeometry({searchX, kButtonsTopMargin + (kButtonSize - searchPlateSize.height) / 2,
+                                  searchPlateSize.width, searchPlateSize.height});
+        const double pathEnd = searchX - ui::window_controls::kSpacing;
+        pathBar->setGeometry({x, kButtonsTopMargin, std::max(0.0, pathEnd - x), kButtonSize});
     }
 
 private:
-    static double clamped(double width)
+    // Centred on the window, clear of the controls by as much at the end as
+    // they take at the start; the capitals centred on the controls' line.
+    void layoutTitle()
     {
-        return std::clamp(std::round(width), SideBar::kMinimumWidth, SideBar::kMaximumWidth);
+        const double width = geometry().width;
+        const double height = geometry().height;
+        const double scale = window() ? window()->scale() : 1;
+        const double inset = m_header->leadingInset() + kSmallSpacing;
+        const double available = std::max(0.0, width - 2 * inset);
+        const ui::SizeF hint = title->sizeHint();
+        const double textWidth = std::min(available, std::ceil(hint.width));
+        title->setColor(ui::ColorId::Text);
+        const double x = std::round(centeredStart(width, textWidth) * scale) / scale;
+        const double y = std::round((height / 2 - title->capCenter()) * scale) / scale;
+        title->setGeometry({x, y, textWidth, hint.height});
     }
 
-    bool m_dragging = false;
-    double m_startWidth = 0;
-    double m_startX = 0;
+    ui::WindowHeader* m_header;
+    bool m_titleOnly = false;
 };
 
 class FolderWindowRoot : public ui::View
 {
 public:
-    explicit FolderWindowRoot(FolderWindow* window)
-        : m_window(window)
+    FolderWindowRoot(FolderWindow* window, bool standalone)
+        : standalone(standalone)
+        , m_window(window)
     {
         sidebar = addChild<SideBar>(FolderWindow::kHeaderInset);
         pages = addChild<ui::View>();
@@ -381,10 +378,14 @@ public:
         scopeBar = addChild<SearchScopeBar>();
         trashBar = addChild<TrashBar>();
         header = addChild<ui::WindowHeader>(FolderWindow::kHeaderInset);
-        row = header->setContent<HeaderRow>();
+        row = header->setContent<HeaderRow>(header);
         header->setContentUnderButtons(true);
-        divider = addChild<SidebarDivider>();
+        row->setTitleOnly(standalone);
+        divider = addChild<ui::SidebarDivider>(SideBar::kMinimumWidth, SideBar::kMaximumWidth,
+                                               SideBar::kDefaultWidth);
         divider->setName("sidebarDivider");
+        sidebar->setVisible(!standalone);
+        divider->setVisible(!standalone);
         sidebarWidth = std::clamp(Preferences::instance().sidebarWidth(), SideBar::kMinimumWidth,
                                   SideBar::kMaximumWidth);
         divider->onResized = [this](double width) {
@@ -398,8 +399,10 @@ public:
         };
     }
 
+    // A disk image's window: the pages and the header, no sidebar.
+    const bool standalone;
     SideBar* sidebar;
-    SidebarDivider* divider;
+    ui::SidebarDivider* divider;
     double sidebarWidth;
     ui::View* pages;
     ui::WindowTabBar* tabBar;
@@ -426,13 +429,12 @@ protected:
         // The folder view keeps the width it has at the window's minimum size.
         const double widest = std::max(SideBar::kMinimumWidth,
                                        std::min(SideBar::kMaximumWidth, width - kMinimumContentWidth));
-        const double left = std::min(sidebarWidth, widest);
+        const double left = standalone ? 0 : std::min(sidebarWidth, widest);
         sidebar->setGeometry({0, 0, left, height});
         row->sidebarWidth = left;
         row->requestLayout();
-        divider->width = left;
-        divider->setGeometry({left - SidebarDivider::kWidth / 2, FolderWindow::kHeaderInset, SidebarDivider::kWidth,
-                              std::max(0.0, height - FolderWindow::kHeaderInset)});
+        divider->setSidebarWidth(left);
+        divider->setGeometry({left - ui::SidebarDivider::kWidth / 2, 0, ui::SidebarDivider::kWidth, height});
         const ui::RectF content {left, 0, std::max(0.0, width - left), height};
         pages->setGeometry(content);
         for (const auto& page : pages->children())
@@ -461,7 +463,7 @@ protected:
     // the tabs; while it is there the tab bar shows it where it would drop.
     bool canDrop(const ui::DropOffer& offer) const override
     {
-        return sourceOf(offer) != nullptr;
+        return !standalone && sourceOf(offer) != nullptr;
     }
 
     void dragEnter(const ui::DragEvent& event) override
@@ -521,22 +523,40 @@ private:
     FolderWindow* m_window;
 };
 
-FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start, ui::SizeF size)
+FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start, ui::SizeF size, Kind kind)
     : m_host(host)
+    , m_kind(kind)
     , m_window(std::make_unique<ui::Window>())
 {
     m_window->setTitle(tr("Files"));
-    m_window->setMinimumSize({kMinimumWidth, 500});
-    if (size.width > 0 && size.height > 0) {
-        m_window->resize(size);
+    if (m_kind == Kind::DiskImage) {
+        // At the size the image was made for when it says, never smaller,
+        // so no stored place falls outside.
+        const ui::SizeF content = start.arrangement ? start.arrangement->contentSize() : ui::SizeF {};
+        if (content.width > 0 && content.height > 0) {
+            m_fitted = true;
+            m_window->setMinimumSize(fittedSize(content));
+            m_window->resize(fittedSize(content));
+        } else {
+            m_window->setMinimumSize(kMinimumDiskImageSize);
+            m_window->resize(fittedSize(kDiskImageContentSize));
+        }
     } else {
-        m_window->resize({900, 580});
-        m_window->setRestoresSize("main");
+        m_window->setMinimumSize({kMinimumWidth, 500});
+        if (size.width > 0 && size.height > 0) {
+            m_window->resize(size);
+        } else {
+            m_window->resize({828, 500});
+            m_window->setRestoresSize("main");
+        }
     }
 
-    auto root = std::make_unique<FolderWindowRoot>(this);
+    auto root = std::make_unique<FolderWindowRoot>(this, m_kind == Kind::DiskImage);
     m_root = root.get();
     m_window->setContentView(std::move(root));
+    // The platform's zoom fits such a window to its content, which it is already.
+    if (m_fitted)
+        m_root->header->setMaximizeEnabled(false);
     m_sidebar = m_root->sidebar;
     m_sidebar->setTitle(tr("Files"));
     m_pathBar = m_root->row->pathBar;
@@ -603,6 +623,7 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
     m_window->onActiveChanged = [this] {
         updateBackground();
         if (m_window->isActive()) {
+            applyFittedSize();
             if (FolderPage* page = currentPage())
                 page->activatePreview();
         }
@@ -615,6 +636,7 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
     addShortcuts();
     buildMainMenu();
     openTabSelecting(start);
+    updateTitle();
     updateBackground();
 }
 
@@ -632,7 +654,7 @@ FolderPage* FolderWindow::currentPage() const
 // search, and an open rename or path editor its text.
 void FolderWindow::retranslate()
 {
-    m_window->setTitle(tr("Files"));
+    updateTitle();
     m_sidebar->setTitle(tr("Files"));
     m_sidebar->retranslate();
     m_pathBar->retranslate();
@@ -655,6 +677,21 @@ void FolderWindow::retranslate()
     updateHeader();
 }
 
+void FolderWindow::updateTitle()
+{
+    FolderPage* page = currentPage();
+    if (m_kind != Kind::DiskImage || !page) {
+        m_window->setTitle(tr("Files"));
+        return;
+    }
+    const std::string name = page->folderName();
+    m_window->setTitle(name);
+    if (m_root->row->title->text() != name) {
+        m_root->row->title->setText(name);
+        m_root->row->requestLayout();
+    }
+}
+
 void FolderWindow::show()
 {
     m_window->show();
@@ -674,11 +711,15 @@ void FolderWindow::close()
 void FolderWindow::addShortcuts()
 {
     ui::Window& window = *m_window;
+    window.addShortcut(ui::ControlModifier, 'w', [this] { closeTab(m_currentTab); });
+    window.addShortcut(ui::ControlModifier, 'k', [this] { m_sidebar->connectToServer(); });
+    // A disk image's window has no tabs and no search field.
+    if (m_kind == Kind::DiskImage)
+        return;
     window.addShortcut(ui::ControlModifier, 't', [this] {
         if (FolderPage* page = currentPage())
             openTab(page->currentUrl());
     });
-    window.addShortcut(ui::ControlModifier, 'w', [this] { closeTab(m_currentTab); });
     window.addShortcut(ui::ControlModifier, ui::key::Tab, [this] {
         setCurrentTab((m_currentTab + 1) % std::max(1, tabCount()));
     });
@@ -686,7 +727,6 @@ void FolderWindow::addShortcuts()
         setCurrentTab((m_currentTab + tabCount() - 1) % std::max(1, tabCount()));
     });
     window.addShortcut(ui::ControlModifier, 'f', [this] { m_pathBar->openSearch(); });
-    window.addShortcut(ui::ControlModifier, 'k', [this] { m_sidebar->connectToServer(); });
 }
 
 void FolderWindow::openTab(const std::string& url)
@@ -699,12 +739,16 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
     auto page = std::make_unique<FolderPage>(this, start);
     FolderPage* raw = page.get();
     m_root->pages->addChild(std::move(page));
+    if (m_kind == Kind::DiskImage)
+        raw->model().setOpensFoldersInWindows(true);
 
     Tab tab {raw, {}};
     tab.subscriptions.push_back(raw->currentUrlChanged.connect([this, raw] {
         if (currentPage() == raw)
             syncNavigation();
         updateTabBar();
+        if (m_kind == Kind::DiskImage)
+            updateTitle();
     }));
     tab.subscriptions.push_back(raw->model().historyChanged.connect([this, raw] {
         if (currentPage() == raw)
@@ -722,12 +766,60 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
             updateHeader();
         updateTabBar();
     }));
-    raw->onOpenInNewTab = [this](const std::string& url) { openTab(url); };
+    tab.subscriptions.push_back(raw->arrangementChanged.connect([this, raw] { fitToArrangement(raw); }));
+    raw->onOpenInNewTab = [this](const std::string& url) {
+        if (m_kind == Kind::DiskImage)
+            openFolders({url});
+        else
+            openTab(url);
+    };
     raw->onCloseRequested = [this] { closeTab(m_currentTab); };
-    raw->onRequestPathEditor = [this] { m_pathBar->openEditor(); };
+    raw->onRequestPathEditor = [this] {
+        if (m_kind != Kind::DiskImage)
+            m_pathBar->openEditor();
+    };
     raw->onContextMenu = [this](ui::PointF position) { showContextMenu(position); };
 
     insertTab(std::move(tab), index < 0 || index > int(m_tabs.size()) ? int(m_tabs.size()) : index);
+}
+
+void FolderWindow::fitToArrangement(FolderPage* page)
+{
+    // A disk image's window opens at the size it was made for: only the
+    // window's first folder, once.
+    const ArrangedFolder* arranged = page->arrangement();
+    if (m_fitted || !arranged || tabCount() != 1 || page->model().canGoBack())
+        return;
+    const ui::SizeF content = arranged->contentSize();
+    if (content.width <= 0 || content.height <= 0)
+        return;
+    m_fitted = true;
+    m_fittedSize = fittedSize(content);
+    if (m_kind == Kind::DiskImage)
+        m_root->header->setMaximizeEnabled(false);
+    // The configure that activates a new window still carries the size it
+    // opened at, and would undo one asked for before it.
+    if (m_window->isActive())
+        applyFittedSize();
+}
+
+ui::SizeF FolderWindow::fittedSize(ui::SizeF content) const
+{
+    if (m_kind == Kind::DiskImage)
+        return {content.width, content.height + kHeaderInset};
+    return {std::max(kMinimumWidth, content.width + m_root->sidebarWidth), content.height + headerHeight()};
+}
+
+void FolderWindow::applyFittedSize()
+{
+    if (m_fittedSize.width <= 0)
+        return;
+    if (m_kind == Kind::DiskImage)
+        m_window->setMinimumSize(m_fittedSize);
+    else
+        m_window->setMinimumSize({kMinimumWidth, std::min(500.0, m_fittedSize.height)});
+    m_window->resize(m_fittedSize);
+    m_fittedSize = {};
 }
 
 void FolderWindow::insertTab(Tab tab, int index)
@@ -969,7 +1061,17 @@ void FolderWindow::updateBackground()
 void FolderWindow::updateBlur()
 {
     const ui::SizeF size = m_window->size();
-    m_window->setBackgroundBlur({0, 0, size.width, size.height}, ui::Theme::current().windowRadius);
+    const double left = m_root->standalone
+            ? 0
+            : (m_root->sidebar->geometry().width > 0 ? m_root->sidebar->geometry().width : m_root->sidebarWidth);
+    if (left <= 0 || size.width <= 0 || size.height <= 0) {
+        m_window->setBackgroundBlur({}, 0);
+        return;
+    }
+    const double radius = ui::Theme::current().windowRadius;
+    // Extend past the sidebar divider by the corner radius so the opaque
+    // content pane hides the right rounded corners cleanly.
+    m_window->setBackgroundBlur({0, 0, std::min(size.width, left + radius), size.height}, radius);
 }
 
 void FolderWindow::showContextMenu(ui::PointF position)
@@ -991,7 +1093,7 @@ void FolderWindow::showAbout()
     m_aboutDialog = std::make_unique<ui::AboutDialog>(m_window.get());
     m_aboutDialog->setName(tr("Files"));
     m_aboutDialog->setDescription(tr("Browses and organizes your files."));
-    m_aboutDialog->setIconSource("file-system-manager");
+    m_aboutDialog->setIconSource("system-file-manager");
     m_aboutDialog->onClosed = [this] {
         std::shared_ptr<ui::AboutDialog> doomed(std::move(m_aboutDialog));
         base::EventLoop::current()->post([doomed] {});
@@ -1002,7 +1104,7 @@ void FolderWindow::showAbout()
 void FolderWindow::buildMainMenu()
 {
     // Starts reading the shortcut convention, which some rows' keys follow.
-    shortcuts::commandKeys();
+    ui::commandKeys();
     m_window->setMainMenu(nullptr);
     m_mainMenu = std::make_unique<ui::Menu>();
     const uint32_t control = ui::ControlModifier;
@@ -1057,10 +1159,14 @@ void FolderWindow::buildMainMenu()
     application->addSeparator();
     application->addItem(tr("Hide Files"), [this] { m_window->hideApplication(); });
 
+    // A disk image's window has no tabs, path bar or search field.
+    const bool browser = m_kind == Kind::Browser;
     ui::Menu* file = m_mainMenu->addSubmenu(tr("File"));
     file->addItem(tr("New Window"), onPage([](FolderPage& page) { page.model().openInNewWindow(page.currentUrl()); }));
-    const size_t newTabRow = file->addItem(tr("New Tab"), onPage([this](FolderPage& page) { openTab(page.currentUrl()); }));
-    file->setItemKeyEquivalent(newTabRow, "t", control);
+    if (browser) {
+        const size_t newTabRow = file->addItem(tr("New Tab"), onPage([this](FolderPage& page) { openTab(page.currentUrl()); }));
+        file->setItemKeyEquivalent(newTabRow, "t", control);
+    }
     addAction(file, "newFolder");
     addAction(file, "newTextFile");
     file->addSeparator();
@@ -1080,15 +1186,18 @@ void FolderWindow::buildMainMenu()
     file->setItemKeyEquivalent(deleteRow, "Delete", 0);
     addAction(file, "emptyTrash");
     file->addSeparator();
-    const size_t find = file->addItem(tr("Find"), [this] { m_pathBar->openSearch(); });
-    file->setItemKeyEquivalent(find, "f", control);
-    file->addSeparator();
-    const size_t closeTabRow = file->addItem(tr("Close Tab"), [this] { closeTab(m_currentTab); });
-    file->setItemKeyEquivalent(closeTabRow, "w", control);
+    if (browser) {
+        const size_t find = file->addItem(tr("Find"), [this] { m_pathBar->openSearch(); });
+        file->setItemKeyEquivalent(find, "f", control);
+        file->addSeparator();
+    }
+    const size_t closeRow = browser ? file->addItem(tr("Close Tab"), [this] { closeTab(m_currentTab); })
+                                    : file->addItem(tr("Close Window"), [this] { close(); });
+    file->setItemKeyEquivalent(closeRow, "w", control);
     file->onAboutToShow = [prepare, file, properties, trash] {
         prepare();
         // The folder's keys differ between the two shortcut conventions.
-        if (shortcuts::commandKeys()) {
+        if (ui::commandKeys()) {
             file->setItemKeyEquivalent(properties, "i", ui::ControlModifier);
             file->setItemKeyEquivalent(trash, "BackSpace", ui::ControlModifier);
         } else {
@@ -1128,7 +1237,7 @@ void FolderWindow::buildMainMenu()
         const Preferences& preferences = Preferences::instance();
         view->setItemChecked(icons, preferences.viewMethod() == Preferences::Grid);
         view->setItemChecked(list, preferences.viewMethod() == Preferences::List);
-        if (shortcuts::commandKeys())
+        if (ui::commandKeys())
             view->setItemKeyEquivalent(hidden, ".", ui::ControlModifier | ui::ShiftModifier);
         else
             view->setItemKeyEquivalent(hidden, "h", ui::ControlModifier);
@@ -1163,15 +1272,17 @@ void FolderWindow::buildMainMenu()
     const size_t forward = go->addItem(tr("Forward"), onPage([](FolderPage& page) { page.goForward(); }));
     const size_t enclosing = go->addItem(tr("Enclosing Folder"), onPage([](FolderPage& page) { page.model().up(); }));
     go->addSeparator();
-    const size_t location = go->addItem(tr("Go to Location…"), [this] { m_pathBar->openEditor(); });
-    go->setItemKeyEquivalent(location, "l", control);
+    if (browser) {
+        const size_t location = go->addItem(tr("Go to Location…"), [this] { m_pathBar->openEditor(); });
+        go->setItemKeyEquivalent(location, "l", control);
+    }
     const size_t server = go->addItem(tr("Connect to Server…"), [this] { m_sidebar->connectToServer(); });
     go->setItemKeyEquivalent(server, "k", control);
     go->onAboutToShow = [this, go, back, forward, enclosing, alt] {
         FolderPage* page = currentPage();
         go->setItemEnabled(back, page && page->model().canGoBack());
         go->setItemEnabled(forward, page && page->model().canGoForward());
-        const bool command = shortcuts::commandKeys();
+        const bool command = ui::commandKeys();
         go->setItemKeyEquivalent(back, command ? "[" : "Left", command ? ui::ControlModifier : alt);
         go->setItemKeyEquivalent(forward, command ? "]" : "Right", command ? ui::ControlModifier : alt);
         go->setItemKeyEquivalent(enclosing, "Up", command ? ui::ControlModifier : alt);
@@ -1180,7 +1291,14 @@ void FolderWindow::buildMainMenu()
     ui::Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
     windowMenu->setRole(ui::MenuRole::Windows);
     windowMenu->addItem(tr("Minimize"), [this] { m_window->minimize(); });
-    windowMenu->addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
+    const size_t zoom = windowMenu->addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
+    if (!browser) {
+        windowMenu->onAboutToShow = [this, windowMenu, zoom] {
+            windowMenu->setItemEnabled(zoom, !m_fitted);
+        };
+        m_window->setMainMenu(m_mainMenu.get());
+        return;
+    }
     windowMenu->addSeparator();
     const size_t previousTab = windowMenu->addItem(tr("Show Previous Tab"), [this] {
         setCurrentTab((m_currentTab + tabCount() - 1) % std::max(1, tabCount()));
@@ -1231,6 +1349,11 @@ void FolderWindow::confirmLaunch(const std::string& path)
 void FolderWindow::notify(const std::string& message)
 {
     m_toast->show(message, std::chrono::milliseconds(3000));
+}
+
+void FolderWindow::openDiskImageWindow(const std::string& path)
+{
+    m_host->openDiskImageWindow(path);
 }
 
 } // namespace fm

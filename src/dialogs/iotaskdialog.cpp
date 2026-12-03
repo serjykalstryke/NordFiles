@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "dialogs/iotaskdialog.h"
+#include "dialogs/progressrow.h"
 #include "core/lister.h"
 #include "core/standardfolders.h"
 
@@ -9,6 +10,7 @@
 #include "base/locale.h"
 #include "ui/check_box.h"
 #include "ui/dialog_window.h"
+#include "ui/header_button.h"
 #include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/layout.h"
@@ -19,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <sys/stat.h>
 
 using cutefish::i18n::format;
@@ -51,7 +54,7 @@ ConflictDialog::Details ConflictDialog::fileDetails(const std::string& path)
 }
 
 ConflictDialog::ConflictDialog()
-    : FramelessDialog(tr("Replace Item"), true)
+    : FramelessDialog(tr("Replace Item"), false)
 {
     setContentFactory([this] { return createContent(); }, 480, 20);
     onCloseRequested = [this] {
@@ -138,16 +141,13 @@ std::unique_ptr<ui::View> ConflictDialog::createContent()
     layout->setSpacing(20);
     auto* row = layout->addChild<ui::RowLayout>();
     row->setSpacing(16);
-    // The close button sits over the content's start: the row keeps 32 px clear of it.
-    ui::LayoutHints rowHints {.fillWidth = true};
-    rowHints.margins.left = 32;
-    row->setLayoutHints(rowHints);
+    row->setLayoutHints({.fillWidth = true});
     auto* icon = row->addChild<ui::ThemeIcon>(m_incoming.iconName.empty() ? "unknown" : m_incoming.iconName, 64);
     icon->setLayoutHints({.preferredWidth = 64, .preferredHeight = 64, .verticalAlignment = ui::Alignment::Start});
     auto* texts = row->addChild<ui::Column>();
     texts->setSpacing(4);
     texts->setLayoutHints({.fillWidth = true});
-    const double textWidth = 480 - 20 * 2 - 64 - 16 - 32;
+    const double textWidth = 480 - 20 * 2 - 64 - 16;
     ui::Label* title = addLabel(texts, 13, 600, ui::ColorId::Text, true);
     title->setName("conflictHeading");
     title->setText(heading);
@@ -156,8 +156,9 @@ std::unique_ptr<ui::View> ConflictDialog::createContent()
     body->setText(question);
     body->setLayoutHints({.preferredWidth = textWidth});
 
+    constexpr double actionSpacing = 8;
     auto* actions = layout->addChild<ui::RowLayout>();
-    actions->setSpacing(8);
+    actions->setSpacing(actionSpacing);
     actions->setLayoutHints({.fillWidth = true});
     m_applyToAll = actions->addChild<ui::CheckBox>(tr("Apply to All"));
     m_applyToAll->setPadding({});
@@ -174,6 +175,18 @@ std::unique_ptr<ui::View> ConflictDialog::createContent()
     button(tr("Skip"), 1, false)->setVisible(m_sourceCount > 1);
     button(tr("Keep Both"), 2, false);
     button(tr("Replace"), 3, true);
+
+    double rowWidth = -actionSpacing;
+    for (const auto& child : actions->children()) {
+        if (child->isVisible())
+            rowWidth += child->sizeHint().width + actionSpacing;
+    }
+    if (rowWidth > 480 - 20 * 2) {
+        auto applyToAll = actions->takeChild(m_applyToAll);
+        auto buttons = layout->takeChild(actions);
+        layout->addChild(std::move(applyToAll));
+        layout->addChild(std::move(buttons));
+    }
     return layout;
 }
 
@@ -210,6 +223,8 @@ IoTaskDialog::IoTaskDialog(OperationTaskPtr task)
             [this](uint32_t conflict, const std::string& source, const std::string& destination) {
                 askConflict(conflict, source, destination);
             }));
+    m_subscriptions.push_back(m_task->authorizationRequested.connect(
+            [this](uint32_t request, const std::string& folder) { askAuthorization(request, folder); }));
     m_subscriptions.push_back(m_task->changed.connect([this] { taskChanged(); }));
     m_subscriptions.push_back(m_task->finished.connect([this] { finished(); }));
 
@@ -221,6 +236,8 @@ IoTaskDialog::IoTaskDialog(OperationTaskPtr task)
         }
     } else if (m_task->waitingForConflict()) {
         askConflict(m_task->conflictId(), m_task->conflictSource(), m_task->conflictPath());
+    } else if (m_task->authorizationId()) {
+        askAuthorization(m_task->authorizationId(), m_task->authorizationFolder());
     } else if (m_task->waitingForPassword()) {
         m_password = true;
     } else {
@@ -242,6 +259,8 @@ void IoTaskDialog::taskChanged()
     // or instead of, the signal.
     if (m_task->waitingForConflict() && !m_conflict && !m_finished)
         askConflict(m_task->conflictId(), m_task->conflictSource(), m_task->conflictPath());
+    if (m_task->authorizationId() && m_task->authorizationId() != m_authorizationId && !m_finished)
+        askAuthorization(m_task->authorizationId(), m_task->authorizationFolder());
     // The archive's password dialog stands in for the progress window, as
     // the conflict dialog does.
     const bool password = m_task->waitingForPassword() && !m_finished;
@@ -260,6 +279,8 @@ void IoTaskDialog::taskChanged()
 
 void IoTaskDialog::finished()
 {
+    m_authorization.reset();
+    m_authorizationId = 0;
     m_delay.stop();
     m_finished = true;
     m_conflict = false;
@@ -308,6 +329,37 @@ void IoTaskDialog::askConflict(uint32_t conflict, const std::string& source, con
     m_delay.stop();
     hide();
     m_conflictDialog.open(m_operation, m_sourceCount, source, destination);
+}
+
+// As the conflict dialog, the question stands in for the progress window.
+void IoTaskDialog::askAuthorization(uint32_t request, const std::string& folder)
+{
+    if (request == m_authorizationId)
+        return;
+    m_authorizationId = request;
+    m_delay.stop();
+    hide();
+    const std::string name = std::filesystem::path(folder).filename().string();
+    m_authorization = std::make_unique<ui::ConfirmDialog>(
+            nullptr, format(tr("Modifying “{name}” requires an administrator name and password."), {{"name", name}}));
+    m_authorization->setConfirmText(tr("Authenticate"));
+    m_authorization->onAccepted = [this] { authorize(true); };
+    m_authorization->onRejected = [this] { authorize(false); };
+    m_authorization->show();
+    // It may come from the dock or the desktop, with no window of the file
+    // manager's to belong to.
+    if (ui::Window* window = m_authorization->window()) {
+        window->setSkipTaskbar(true);
+        window->setAlwaysOnTop(true);
+    }
+}
+
+void IoTaskDialog::authorize(bool allowed)
+{
+    const uint32_t request = m_authorizationId;
+    m_task->answerAuthorization(request, allowed);
+    if (allowed && !m_finished)
+        m_delay.start();
 }
 
 void IoTaskDialog::resolve(int policy, bool applyToAll)
@@ -443,26 +495,26 @@ std::unique_ptr<ui::View> IoTaskDialog::createContent()
     m_heading->setLayoutHints({.fillWidth = true});
     m_detail = addLabel(column, 12, 400, ui::ColorId::DisabledText, false);
     m_detail->setLayoutHints({.fillWidth = true});
-    m_progress = column->addChild<ui::ProgressBar>();
-    m_progress->setName("ioProgressBar");
+    m_progressRow = column->addChild<ProgressRow>();
     ui::LayoutHints progressHints {.fillWidth = true};
     progressHints.margins.top = 4;
-    m_progress->setLayoutHints(progressHints);
+    m_progressRow->setLayoutHints(progressHints);
+    m_progress = m_progressRow->progress();
+    m_progress->setName("ioProgressBar");
+    m_stop = m_progressRow->stop();
+    m_stop->setName("ioStopButton");
+    m_stop->onClicked = [this] { cancelTask(); };
     m_summary = addLabel(column, 11, 400, ui::ColorId::DisabledText, true);
     m_summary->setName("ioProgressSummary");
+    m_summary->setFontFeatures({{"tnum", 1}});
     m_summary->setLayoutHints({.fillWidth = true});
 
-    auto* actions = layout->addChild<ui::RowLayout>();
-    actions->setSpacing(8);
-    actions->setLayoutHints({.horizontalAlignment = ui::Alignment::End});
-    m_button = actions->addChild<ui::DialogButton>(tr("Cancel"));
-    m_button->setName("ioCancelButton");
-    m_button->onClicked = [this] {
-        if (m_finished)
-            close();
-        else
-            cancelTask();
-    };
+    m_actions = layout->addChild<ui::RowLayout>();
+    m_actions->setSpacing(8);
+    m_actions->setLayoutHints({.horizontalAlignment = ui::Alignment::End});
+    m_button = m_actions->addChild<ui::DialogButton>(tr("Close"));
+    m_button->setName("ioCloseButton");
+    m_button->onClicked = [this] { close(); };
     update();
     return layout;
 }
@@ -489,13 +541,14 @@ void IoTaskDialog::update()
     m_detail->setMaximumLineCount(4);
     m_detail->setElide(ui::Label::Elide::Middle);
 
-    m_progress->setVisible(!m_finished);
+    m_progressRow->setVisible(!m_finished);
     m_progress->setValue(std::min(0.99, fraction()));
     m_progress->setIndeterminate(!m_canceling && !m_conflict && (progress.preparing || !progress.totalsKnown));
     m_summary->setVisible(!m_finished);
     m_summary->setText(summary());
-    m_button->setText(m_finished ? tr("Close") : tr("Cancel"));
-    m_button->setEnabled(m_finished || !m_canceling);
+    m_stop->setEnabled(!m_canceling);
+    m_actions->setVisible(m_finished);
+    m_button->setText(tr("Close"));
     fit();
 }
 

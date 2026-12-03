@@ -16,13 +16,18 @@
 
 namespace cutefish::ui {
 class CheckBox;
+class ConfirmDialog;
 class DialogButton;
+class HeaderButton;
 class Label;
 class ProgressBar;
+class RowLayout;
 class ThemeIcon;
 }
 
 namespace fm {
+
+class ProgressRow;
 
 // An item of the same name where one goes;
 // Stop, Skip, Keep Both or Replace, for this one or all.
@@ -83,6 +88,8 @@ private:
     void taskChanged();
     void finished();
     void askConflict(uint32_t conflict, const std::string& source, const std::string& destination);
+    void askAuthorization(uint32_t request, const std::string& folder);
+    void authorize(bool allowed);
     void resolve(int policy, bool applyToAll);
     void cancelTask();
     void close();
@@ -107,11 +114,17 @@ private:
     std::string m_conflictPath;
     base::Timer m_delay;
     ConflictDialog m_conflictDialog;
+    // Before an administrator is asked to let the task change a folder.
+    std::unique_ptr<ui::ConfirmDialog> m_authorization;
+    uint32_t m_authorizationId = 0;
 
     ui::Label* m_heading = nullptr;
     ui::Label* m_detail = nullptr;
+    ProgressRow* m_progressRow = nullptr;
     ui::ProgressBar* m_progress = nullptr;
+    ui::HeaderButton* m_stop = nullptr;
     ui::Label* m_summary = nullptr;
+    ui::RowLayout* m_actions = nullptr;
     ui::DialogButton* m_button = nullptr;
     ui::ThemeIcon* m_icon = nullptr;
     std::vector<base::Subscription> m_subscriptions;

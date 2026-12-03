@@ -69,7 +69,7 @@ public:
     double heightForWidth(double) const override
     {
         PlacesModel& places = m_sidebar->places();
-        const double rowHeight = snap(std::max(34.0, style::fontHeight() + 12));
+        const double rowHeight = snap(std::max(32.0, style::fontHeight() + 12));
         const double spacing = snap(3);
         double y = snap(32);
         std::string category = "Favorites";
@@ -167,7 +167,7 @@ protected:
         const ui::Window* window = this->window();
         const bool active = !window || window->isActive();
         const double inset = sideInset();
-        const double rowHeight = snap(std::max(34.0, style::fontHeight() + 12));
+        const double rowHeight = snap(std::max(32.0, style::fontHeight() + 12));
         const double spacing = snap(3);
 
         styleSection(m_favorites);
@@ -416,6 +416,7 @@ protected:
     void dragEnter(const ui::DragEvent& event) override
     {
         m_dropUrls.clear();
+        m_dropSourceActions = event.offer->sourceActions();
         event.offer->read("text/uri-list", [this, alive = m_alive](std::string data) {
             if (!*alive)
                 return;
@@ -427,10 +428,11 @@ protected:
 
     uint32_t dragUpdate(const ui::DragEvent& event) override
     {
-        m_dropAction = (event.modifiers & ui::ControlModifier) ? ui::CopyAction : ui::MoveAction;
         positionDrop(event.position.y, false, m_dropUrls);
         requestPaint();
-        return m_dropTargetRow >= 0 || m_dropIndex >= 0 ? m_dropAction : ui::NoAction;
+        if (m_dropTargetRow >= 0)
+            return m_dropAnswer;
+        return m_dropIndex >= 0 ? ui::MoveAction : ui::NoAction;
     }
 
     void dragLeave() override
@@ -442,7 +444,7 @@ protected:
     uint32_t drop(const ui::DragEvent& event) override
     {
         PlacesModel& places = m_sidebar->places();
-        const uint32_t action = (event.modifiers & ui::ControlModifier) ? ui::CopyAction : ui::MoveAction;
+        const uint32_t action = ui::takenDropAction(m_dropAnswer, event.offer->action());
         bool accepted = false;
         if (m_dropTargetRow >= 0)
             accepted = places.dropInto(m_dropUrls, m_dropTargetRow, action);
@@ -480,7 +482,8 @@ private:
                 const double edge = canPin && row < count ? rect.height / 4 : 0;
                 if (y >= rect.y + edge && y <= rect.y + rect.height - edge) {
                     m_dropIndex = -1;
-                    if (places.canDropInto(urls, row, m_dropAction))
+                    m_dropAnswer = places.dropActions(urls, row, m_dropSourceActions);
+                    if (m_dropAnswer != ui::NoAction)
                         m_dropTargetRow = row;
                     else
                         m_dropRejectedRow = row;
@@ -523,7 +526,8 @@ private:
     int m_dropTargetRow = -1;
     int m_dropRejectedRow = -1;
     double m_dropY = 0;
-    uint32_t m_dropAction = ui::MoveAction;
+    uint32_t m_dropSourceActions = ui::NoAction;
+    uint32_t m_dropAnswer = ui::NoAction;
     std::vector<std::string> m_dropUrls;
     std::unique_ptr<ui::Menu> m_menu;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
@@ -541,7 +545,6 @@ SideBar::SideBar(double headerHeight)
     m_title->setElide(ui::Label::Elide::Right);
     m_scroll = addChild<ui::ScrollView>();
     m_list = m_scroll->setContent<SidebarList>(this);
-    m_scroll->setVerticalBarPadding(1, kSmallSpacing);
 
     m_subscriptions.push_back(m_places->changed.connect([this] {
         m_list->rebuild();
@@ -565,9 +568,7 @@ SideBar::SideBar(double headerHeight)
                 askHostKey(address, fingerprint, changed);
             }));
     m_subscriptions.push_back(m_places->passphraseRequested.connect(
-            [this](std::string udi, std::string name, bool retry) {
-                askPassphrase(std::move(udi), std::move(name), retry);
-            }));
+            [this](std::string udi, std::string name) { askPassphrase(std::move(udi), std::move(name)); }));
     m_subscriptions.push_back(m_places->deviceOperationFailed.connect(
             [this](const std::string& message) { showDeviceError(message); }));
     m_list->rebuild();
@@ -613,9 +614,9 @@ void SideBar::askPassword(std::string address, std::string user, std::string dom
     raw->show();
 }
 
-void SideBar::askPassphrase(std::string udi, std::string name, bool retry)
+void SideBar::askPassphrase(std::string udi, std::string name)
 {
-    auto dialog = std::make_unique<UnlockVolumeDialog>(window(), *m_places, std::move(udi), std::move(name), retry);
+    auto dialog = std::make_unique<UnlockVolumeDialog>(window(), *m_places, std::move(udi), std::move(name));
     UnlockVolumeDialog* raw = dialog.get();
     raw->onDone = [this, raw] {
         auto it = std::find_if(m_unlockDialogs.begin(), m_unlockDialogs.end(),
@@ -746,7 +747,7 @@ void SideBar::layout()
     m_title->setVerticallyCentered(true);
     m_title->setGeometry({left, kSmallSpacing, std::max(0.0, width - left - right), m_headerHeight - kSmallSpacing});
 
-    const double top = m_headerHeight + kSmallSpacing;
+    const double top = std::round((m_headerHeight + kSmallSpacing) * scale) / scale;
     m_scroll->setGeometry({0, top, width, std::max(0.0, geometry().height - top)});
 }
 
@@ -754,6 +755,15 @@ void SideBar::paint(ui::Painter& painter)
 {
     // A step below the folder view's colour in both modes.
     painter.fillRect(localRect(), style::withAlpha(ui::Theme::current().background, 0.7));
+
+    // The header backdrop's hairline, down the edge: 0.5 px, below 2x a
+    // device pixel with its alpha scaled to the same weight.
+    const double scale = painter.scale();
+    const double devicePixels = std::max(1.0, std::round(0.5 * scale));
+    const double lineWidth = devicePixels / scale;
+    const ui::Color separator = ui::color(ui::ColorId::HeaderSeparator);
+    painter.drawRoundedRect({geometry().width - lineWidth, 0, lineWidth, geometry().height}, {0},
+                            separator.withAlpha(separator.a / 255.0 * 0.5 * scale / devicePixels));
 }
 
 } // namespace fm

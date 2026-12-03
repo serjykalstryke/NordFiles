@@ -26,7 +26,8 @@ target_link_libraries(filemanager-capture PRIVATE fm-ui)
 
 # The models and the UI on a headless application, on a bus of their own.
 add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
-    launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp)
+    launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp
+    previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp)
 pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
 target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
 target_compile_definitions(filemanager-tests PRIVATE
@@ -39,3 +40,7 @@ add_test(NAME filemanager
 # The listing benchmark: a folder listed and sorted, timed.
 add_executable(fmbench fmbench.cpp)
 target_link_libraries(fmbench PRIVATE fm-core)
+
+# The views' benchmark: scrolling and selecting in a headless window, timed.
+add_executable(viewbench viewbench.cpp)
+target_link_libraries(viewbench PRIVATE fm-ui)

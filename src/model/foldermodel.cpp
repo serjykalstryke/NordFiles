@@ -216,8 +216,13 @@ FolderModel::FolderModel(FolderModelHost* host, bool desktop)
         setStatus(Status::Listing);
     }));
     m_subscriptions.push_back(m_contents.rowsChanged.connect([this](const ContentsChange& change) {
-        for (const auto& [from, to] : change.renamed)
+        for (const auto& [from, to] : change.renamed) {
             m_renamingNames.erase(from);
+            if (m_selection.erase(from) > 0)
+                m_selection.insert(to);
+            if (m_pinned.erase(from) > 0)
+                m_pinned.insert(to);
+        }
         for (const std::string& url : change.removed)
             m_renamingNames.erase(url);
         contentsChanged(change);
@@ -400,6 +405,10 @@ bool FolderModel::showsThumbnail(int row) const
     // Thumbnails of a phone's or a server's files would read each one whole.
     if (!file || !file->isLocalFile() || file->isDir || thumbnails::isOnMount(file->path))
         return false;
+    // A bundle that names an icon file shows that; only one whose icon is
+    // elsewhere needs its thumbnailer.
+    if (file->isBundle && file->iconName != kBundleIconFallback)
+        return false;
     return thumbnails::canThumbnail(file->mimeType);
 }
 
@@ -526,12 +535,24 @@ bool FolderModel::canGoBack() const
     return !m_searchText.empty() || m_history.canGoBack();
 }
 
+void FolderModel::setOpensFoldersInWindows(bool inWindows)
+{
+    if (inWindows == m_foldersInWindows)
+        return;
+    m_foldersInWindows = inWindows;
+    updateActions();
+}
+
 void FolderModel::up()
 {
     const std::string child = resolvedUrl();
     const std::string parent = upUrl(child);
     if (parent.empty())
         return;
+    if (opensFoldersInWindows()) {
+        openInNewWindow(parent);
+        return;
+    }
     setUrl(parent);
     selectWhenListed({child});
 }
@@ -1151,7 +1172,7 @@ void FolderModel::openSelected()
         return;
 
     const auto rows = selectedRows();
-    if (!m_isDesktop && rows.size() == 1 && item(rows.front())->isDir) {
+    if (!opensFoldersInWindows() && rows.size() == 1 && item(rows.front())->isDir) {
         setUrl(item(rows.front())->url);
         return;
     }
@@ -1163,7 +1184,7 @@ void FolderModel::openSelected()
 
     for (const int row : rows) {
         const FileItemPtr file = item(row);
-        if (m_isDesktop && file->isDir) {
+        if (opensFoldersInWindows() && file->isDir) {
             openInNewWindow(file->url);
             continue;
         }
@@ -1211,9 +1232,9 @@ void FolderModel::openSelected()
 
 void FolderModel::openBundle(const FileItem& file)
 {
-    // Without a program that runs bundles one is a folder like any other.
-    if (!base::ApplicationRegistry::instance().runsBundles()) {
-        if (m_isDesktop)
+    if (!base::ApplicationRegistry::instance().runsBundles() && !launcher::canGetBundleRunner()) {
+        // Without a program that runs bundles one is a folder like any other.
+        if (opensFoldersInWindows())
             openInNewWindow(file.url);
         else
             setUrl(file.url);
@@ -1227,8 +1248,15 @@ void FolderModel::mountDiskImage(const std::string& path)
 {
     MountsClient::instance().requestMount(
             path, {}, [this, alive = m_alive](const std::string& status, const base::dbus::VariantMap& details) {
-                if (!*alive || status == "mounted")
+                if (!*alive)
                     return;
+                // As on the platform, the volume opens in a window of its own.
+                if (status == "mounted") {
+                    const auto mounted = details.find("path");
+                    if (m_host && mounted != details.end() && !mounted->second.value<std::string>().empty())
+                        m_host->openDiskImageWindow(mounted->second.value<std::string>());
+                    return;
+                }
                 const auto found = details.find("message");
                 notification.emit(found != details.end() ? found->second.value<std::string>() : std::string());
             });
@@ -1290,6 +1318,12 @@ void FolderModel::restoreFromTrash()
 bool FolderModel::supportSetAsWallpaper(const std::string& mimeType)
 {
     return mimeType == "image/jpeg" || mimeType == "image/png";
+}
+
+bool FolderModel::isArchiveFile(const std::string& path)
+{
+    const FileItem file = DirectoryLister::makeItem(path);
+    return file.isFile && isArchive(file);
 }
 
 void FolderModel::setWallpaperSelected()
@@ -1413,7 +1447,9 @@ void FolderModel::startArchive(OperationTaskPtr task, const std::string& operati
         const OperationTaskPtr task = m_archive;
         if (!task)
             return;
-        archiveFinished(!task->error() && !task->wasCanceled(), task->wasCanceled(), m_archiveOutputPath);
+        const std::vector<std::string> outputs = task->outputs();
+        archiveFinished(!task->error() && !task->wasCanceled(), task->wasCanceled(),
+                        outputs.empty() ? m_archiveOutputPath : outputs.front());
     });
 }
 
@@ -1445,28 +1481,37 @@ void FolderModel::compressSelected()
 void FolderModel::extractSelectedArchive()
 {
     const auto rows = selectedRows();
-    if (m_archive || rows.size() != 1)
+    if (rows.size() != 1)
         return;
 
-    const FileItemPtr file = item(rows.front());
-    if (!isArchive(*file) || !file->isFile)
+    extractArchive(*item(rows.front()));
+}
+
+void FolderModel::extractArchive(const std::string& path)
+{
+    extractArchive(DirectoryLister::makeItem(path));
+}
+
+void FolderModel::extractArchive(const FileItem& file)
+{
+    if (m_archive || !isArchive(file) || !file.isFile)
         return;
 
     bool singleFile = false;
-    const std::string suffix = archiveSuffix(file->name, &singleFile);
+    const std::string suffix = archiveSuffix(file.name, &singleFile);
     std::string baseName;
     if (suffix.empty()) {
         // The base name runs up to the last dot.
-        const size_t dot = file->name.rfind('.');
-        baseName = dot == std::string::npos ? file->name : file->name.substr(0, dot);
+        const size_t dot = file.name.rfind('.');
+        baseName = dot == std::string::npos ? file.name : file.name.substr(0, dot);
     } else {
-        baseName = file->name.substr(0, file->name.size() - suffix.size());
+        baseName = file.name.substr(0, file.name.size() - suffix.size());
     }
     if (baseName.empty())
         baseName = trc("default file name", "Extracted");
 
-    const std::string outputPath = uniquePath(parentPath(file->path), baseName, !singleFile);
-    startArchive(OperationsClient::instance().archive(1, {file->path}, outputPath), "Extracting", outputPath);
+    const std::string outputPath = uniquePath(parentPath(file.path), baseName, !singleFile);
+    startArchive(OperationsClient::instance().archive(1, {file.path}, outputPath), "Extracting", outputPath);
 }
 
 void FolderModel::cancelArchive()
@@ -1566,6 +1611,31 @@ bool FolderModel::canDropUrls(const std::vector<std::string>& urls, int row, uin
             return false;
     }
     return true;
+}
+
+uint32_t FolderModel::dropActions(const std::vector<std::string>& urls, int row, uint32_t sourceActions) const
+{
+    uint32_t accepted = ui::NoAction;
+    for (const uint32_t action : {ui::CopyAction, ui::MoveAction}) {
+        if ((sourceActions & action) && canDropUrls(urls, row, action))
+            accepted |= action;
+    }
+    if (accepted == ui::NoAction)
+        return ui::NoAction;
+
+    const std::string targetUrl = dropTargetUrl(row);
+    bool sameVolume = true;
+    if (targetUrl.starts_with("trash:")) {
+        if (accepted & ui::MoveAction)
+            accepted = ui::MoveAction;
+    } else {
+        std::vector<std::string> paths;
+        for (const std::string& url : urls)
+            paths.push_back(localPathOf(url));
+        sameVolume = isOnSameVolume(paths, localPathOf(targetUrl));
+    }
+    const bool move = (accepted & ui::MoveAction) && (sameVolume || !(accepted & ui::CopyAction));
+    return ui::dropActions(accepted, move ? ui::MoveAction : ui::CopyAction);
 }
 
 void FolderModel::drop(const std::vector<std::string>& urls, int row, uint32_t action, int x, int y)
@@ -1753,7 +1823,7 @@ void FolderModel::updateActions()
     // Plain text instead of a check mark: the label says what the item does.
     m_actions["showHidden"].text = m_showHiddenFiles ? tr("Hide Hidden Files") : tr("Show Hidden Files");
     set("openInNewWindow", hasDir && !trash, true);
-    set("openInNewTab", hasDir && !trash && !m_isDesktop, true);
+    set("openInNewTab", hasDir && !trash && !opensFoldersInWindows(), true);
     set("undo", true, OperationsClient::instance().undoAvailable());
     set("redo", true, OperationsClient::instance().redoAvailable());
 

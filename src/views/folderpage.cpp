@@ -3,8 +3,8 @@
 
 #include "views/folderpage.h"
 #include "views/previewclient.h"
+#include "core/mounts.h"
 #include "core/preferences.h"
-#include "core/shortcutconvention.h"
 #include "model/foldermodel.h"
 #include "views/gridview.h"
 #include "views/listview.h"
@@ -18,6 +18,7 @@
 #include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/shortcut_convention.h"
 #include "ui/cell_layout.h"
 #include "ui/theme.h"
 
@@ -51,11 +52,17 @@ FolderPage::FolderPage(FolderModelHost* host, const Start& start)
     };
     m_subscriptions.push_back(Preferences::instance().changed.connect([this, applySort] {
         applySort();
-        if (Preferences::instance().viewMethod() != m_viewMethod)
+        if (wantedViewMethod() != m_viewMethod)
             createView();
+    }));
+    m_subscriptions.push_back(MountsClient::instance().mountsChanged.connect([this] {
+        // The window may open before the mount is listed.
+        if (!m_arrangement)
+            loadArrangement();
     }));
     m_subscriptions.push_back(model.urlChanged.connect([this, applySort] {
         applySort();
+        loadArrangement();
         if (m_view) {
             m_view->reset();
             m_pendingViewPosition = m_model->viewPosition();
@@ -77,6 +84,10 @@ FolderPage::FolderPage(FolderModelHost* host, const Start& start)
         restoreViewPosition(false);
         requestLayout();
     }));
+    // An item asked for, such as one shown in its folder, wins over the saved offset.
+    m_subscriptions.push_back(model.scrollToItem.connect([this](int) {
+        m_pendingViewPosition = NAN;
+    }));
     // Not a new location: the path editor keeps the keys while the scope changes.
     m_subscriptions.push_back(model.searchChanged.connect([this] { requestLayout(); }));
     m_subscriptions.push_back(model.openTabRequested.connect([this](const std::string& url) {
@@ -84,6 +95,11 @@ FolderPage::FolderPage(FolderModelHost* host, const Start& start)
             onOpenInNewTab(url);
     }));
 
+    // Read before the window opened, for its size.
+    if (start.arrangement && start.arrangement->url == start.url) {
+        m_arrangement = start.arrangement;
+        m_arrangementUrl = start.url;
+    }
     createView();
 
     m_model->setUrl(start.url.empty() ? FolderModel::resolve("~") : start.url);
@@ -91,6 +107,8 @@ FolderPage::FolderPage(FolderModelHost* host, const Start& start)
         m_model->restoreHistory(start.back, start.forward);
     if (!start.selection.empty())
         m_model->selectUrlsWhenListed(start.selection);
+    if (!start.extract.empty())
+        m_model->extractArchive(start.extract);
     applySort();
 }
 
@@ -187,15 +205,63 @@ void FolderPage::retranslate()
     requestLayout();
 }
 
+int FolderPage::wantedViewMethod() const
+{
+    return m_arrangement ? int(Preferences::Grid) : Preferences::instance().viewMethod();
+}
+
+void FolderPage::loadArrangement()
+{
+    const std::string url = m_model->url();
+    if (url == m_arrangementUrl && (m_arrangement || m_arrangementJob.isPending()))
+        return;
+    m_arrangementUrl = url;
+    m_arrangementJob = {};
+    const bool had = bool(m_arrangement);
+    m_arrangement.reset();
+    if (had) {
+        if (wantedViewMethod() != m_viewMethod)
+            createView();
+        else if (auto* grid = dynamic_cast<FolderGridView*>(m_view))
+            grid->setArrangement(nullptr);
+        arrangementChanged.emit();
+    }
+
+    // Only the root of a mounted disk image keeps the arrangement it was
+    // made with; reading it may wait on the image, so it is read on the pool.
+    // Local folders go by their path, others by their URL.
+    const auto local = url.starts_with('/') ? std::optional<std::string>(url) : base::url::toLocalFile(url);
+    if (!local)
+        return;
+    const auto trimmed = [](std::string path) {
+        while (path.size() > 1 && path.ends_with('/'))
+            path.pop_back();
+        return path;
+    };
+    const std::string folder = trimmed(*local);
+    const MountsClient::Mount mount = MountsClient::instance().mountAt(folder);
+    if (!mount.id.starts_with("file:") || trimmed(mount.path) != folder)
+        return;
+    m_arrangementJob = base::runInThread(
+            [url, folder] { return ArrangedFolder::read(url, folder); },
+            // The job goes with the page, and its answer with it.
+            [this](std::shared_ptr<const ArrangedFolder> arranged) {
+                if (!arranged || arranged->url != m_model->url())
+                    return;
+                m_arrangement = std::move(arranged);
+                if (wantedViewMethod() != m_viewMethod)
+                    createView();
+                else if (auto* grid = dynamic_cast<FolderGridView*>(m_view))
+                    grid->setArrangement(m_arrangement);
+                arrangementChanged.emit();
+            });
+}
+
 void FolderPage::createView()
 {
-    m_viewMethod = Preferences::instance().viewMethod();
+    m_viewMethod = wantedViewMethod();
     if (m_view) {
         std::shared_ptr<View> old = takeChild(m_view);
-        base::EventLoop::current()->post([old] {});
-    }
-    if (m_backdrop) {
-        std::shared_ptr<View> old = takeChild(m_backdrop);
         base::EventLoop::current()->post([old] {});
     }
 
@@ -204,6 +270,9 @@ void FolderPage::createView()
         view = addChild<FolderListView>(*m_model);
     else
         view = addChild<FolderGridView>(*m_model);
+    if (auto* grid = dynamic_cast<FolderGridView*>(view))
+        grid->setArrangement(m_arrangement);
+    view->setBottomCornerRadius(ui::Theme::current().windowRadius);
     m_view = view;
     m_preview->attach(m_model.get(), view);
     view->onContextMenu = [this](ui::PointF position) {
@@ -212,7 +281,8 @@ void FolderPage::createView()
     };
     view->onKeyPressed = [this](const ui::KeyEvent& event) { return handleKey(event); };
 
-    m_backdrop = addChild<ui::HeaderBackdrop>(view);
+    // Inside the view, so the list's column header stays above the blur.
+    m_backdrop = view->addChild<ui::HeaderBackdrop>(view);
     m_backdrop->setBaseColor(ui::Theme::current().secondBackground);
     m_backdrop->setSeparatorVisible(m_viewMethod != Preferences::List);
     if (!m_pathStrip) {
@@ -320,7 +390,7 @@ bool FolderPage::handleKey(const ui::KeyEvent& event)
         return true;
     }
 
-    if (shortcuts::commandKeys()) {
+    if (ui::commandKeys()) {
         // Command reaches us as Ctrl; outside text fields these go to the file view.
         if (modifiers == ui::ControlModifier) {
             switch (key) {

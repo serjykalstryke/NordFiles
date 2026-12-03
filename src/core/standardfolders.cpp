@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <mutex>
+#include <sys/stat.h>
 #include <vector>
 
 using cutefish::base::paths::UserDirectory;
@@ -40,6 +41,7 @@ static const std::map<std::string, StandardFolder>& standardFolders()
             {userDirectory(UserDirectory::Videos), {trNoop("Videos"), "folder-video"}},
             {userDirectory(UserDirectory::Templates), {trNoop("Templates"), "folder-templates"}},
             {userDirectory(UserDirectory::PublicShare), {trNoop("Public"), "folder-publicshare"}},
+            {"/Applications", {trNoop("Applications"), "folder"}},
         };
         std::map<std::string, StandardFolder> result;
         // Home first: a disabled XDG folder resolves to home, which keeps its own name.
@@ -154,6 +156,19 @@ std::string homePath()
 {
     static const std::string home = cleanPath(cutefish::base::paths::home());
     return home;
+}
+
+bool isOnSameVolume(const std::vector<std::string>& paths, const std::string& folder)
+{
+    struct stat target;
+    if (paths.empty() || folder.empty() || ::stat(folder.c_str(), &target) != 0)
+        return false;
+    for (const std::string& path : paths) {
+        struct stat st;
+        if (path.empty() || ::lstat(path.c_str(), &st) != 0 || st.st_dev != target.st_dev)
+            return false;
+    }
+    return true;
 }
 
 } // namespace fm

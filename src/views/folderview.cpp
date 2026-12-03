@@ -16,11 +16,13 @@
 #include "ui/header_backdrop.h"
 #include "ui/keys.h"
 #include "ui/painter.h"
+#include "ui/scroll_bar.h"
 #include "ui/theme.h"
 #include "ui/window.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace fm {
 
@@ -65,7 +67,7 @@ private:
     FolderView* m_view;
 };
 
-// The rubber band: a RoundedRectangle in the base colour,
+// The rubber band: a square-cornered rectangle in the base colour,
 // faded out over 150 ms once closed.
 class FolderView::RubberBand : public ui::View
 {
@@ -100,17 +102,19 @@ public:
 protected:
     void paint(ui::Painter& painter) override
     {
-        const ui::Theme& theme = ui::Theme::current();
         // The desktop's band: white over the wallpaper in either mode.
-        if (m_desktop) {
-            const ui::Color white = ui::Color::rgb(0xffffff);
-            painter.drawRoundedRect(localRect(), {theme.smallRadius, 0, ui::Corners::Circular},
-                                    style::withAlpha(white, 0.12), 1.0 / painter.scale(), style::withAlpha(white, 0.7));
+        const ui::Color white = ui::Color::rgb(0xffffff);
+        const ui::Color fill = m_desktop ? style::withAlpha(white, 0.12) : ui::color(FmColor::RubberBandFill);
+        const ui::Color border = m_desktop ? style::withAlpha(white, 0.7) : ui::color(FmColor::RubberBandBorder);
+
+        // Each edge snaps on its own: a shape snap keeps the size, which would
+        // shift the edge held at the press as the other one moves.
+        const ui::Rect box = painter.deviceRect(localRect());
+        if (box.width <= 0 || box.height <= 0)
             return;
-        }
-        painter.drawRoundedRect(localRect(), {theme.smallRadius, 0, ui::Corners::Circular},
-                                ui::color(FmColor::RubberBandFill), 1.0 / painter.scale(),
-                                ui::color(FmColor::RubberBandBorder));
+        if (box.width > 2 && box.height > 2)
+            painter.fillDeviceRoundedRect({box.x + 1, box.y + 1, box.width - 2, box.height - 2}, 0, fill);
+        painter.strokeDeviceRoundedRect(box, 0, border, 1);
     }
 
 private:
@@ -145,8 +149,12 @@ FolderView::FolderView(FolderModel& model)
     m_subscriptions.push_back(model.draggingChanged.connect([this] {
         updateItems();
     }));
+    // The rows may have just arrived, in a window not yet laid out: the item
+    // is revealed on the next layout, against the content size it gives.
     m_subscriptions.push_back(model.scrollToItem.connect([this](int row) {
         setCurrentIndex(indexOfRow(row));
+        m_pendingReveal = m_currentIndex;
+        requestLayout();
     }));
     m_subscriptions.push_back(model.requestRename.connect([this] {
         // The model's current item, such as a folder just made, is the one renamed.
@@ -181,7 +189,7 @@ void FolderView::setTopInset(double inset)
     if (m_topInset == inset)
         return;
     m_topInset = inset;
-    setVerticalBarPadding(headerHeight(), m_bottomInset);
+    setVerticalBarPadding(headerHeight() + ui::ScrollBar::inset, m_bottomInset + ui::ScrollBar::inset);
     requestLayout();
     m_content->requestLayout();
 }
@@ -191,7 +199,7 @@ void FolderView::setBottomInset(double inset)
     if (m_bottomInset == inset)
         return;
     m_bottomInset = inset;
-    setVerticalBarPadding(headerHeight(), m_bottomInset);
+    setVerticalBarPadding(headerHeight() + ui::ScrollBar::inset, m_bottomInset + ui::ScrollBar::inset);
     requestLayout();
     m_content->requestLayout();
 }
@@ -210,8 +218,10 @@ double FolderView::minimumContentHeight() const
 
 void FolderView::layout()
 {
-    setVerticalBarPadding(headerHeight(), m_bottomInset);
+    setVerticalBarPadding(headerHeight() + ui::ScrollBar::inset, m_bottomInset + ui::ScrollBar::inset);
     ScrollView::layout();
+    if (m_pendingReveal >= 0 && geometry().height > 0)
+        revealIndex(std::exchange(m_pendingReveal, -1));
     updateItems();
 }
 
@@ -258,6 +268,7 @@ void FolderView::reset()
 {
     m_pressActive = false;
     m_currentIndex = -1;
+    m_pendingReveal = -1;
     m_anchorIndex = 0;
     cancelRename();
     m_hoveredIndex = -1;
@@ -668,25 +679,22 @@ void FolderView::autoScroll(uint64_t now)
     setScrollPosition({scrollPosition().x, std::clamp(next, 0.0, maximum)});
 }
 
-uint32_t FolderView::dropActionFor(uint32_t modifiers, uint32_t sourceActions, uint32_t proposed)
+// A refused drop is still taken, and does nothing, as the highlight shows.
+static uint32_t takenWhenRefused(uint32_t answer, uint32_t sourceActions)
 {
-    if (modifiers == ui::NoModifier && (sourceActions & ui::MoveAction))
-        return ui::MoveAction;
-    if (proposed != ui::NoAction)
-        return proposed;
+    if (answer != ui::NoAction)
+        return answer;
     if (sourceActions & ui::MoveAction)
         return ui::MoveAction;
-    if (sourceActions & ui::CopyAction)
-        return ui::CopyAction;
-    return ui::NoAction;
+    return sourceActions & ui::CopyAction;
 }
 
-bool FolderView::updateDropTarget(const std::vector<std::string>& urls, uint32_t sourceActions,
-                                  uint32_t modifiers, ui::PointF position)
+uint32_t FolderView::updateDropTarget(const std::vector<std::string>& urls, uint32_t sourceActions,
+                                      ui::PointF position)
 {
     if (position.x < 0 || position.y < 0 || position.x > geometry().width || position.y > geometry().height) {
         clearDropTarget();
-        return false;
+        return ui::NoAction;
     }
 
     const ui::PointF content = toContent(position);
@@ -695,15 +703,14 @@ bool FolderView::updateDropTarget(const std::vector<std::string>& urls, uint32_t
     const FileItemPtr item = index >= 0 ? m_model.item(rowOf(index)) : nullptr;
     const bool dragged = m_model.dragging() && item && m_model.isSelected(rowOf(index));
     const int target = row >= 0 && item && !m_model.isBlank(rowOf(index)) && item->isDir && !dragged ? index : -1;
-    const uint32_t action = dropActionFor(modifiers, sourceActions,
-                                          (modifiers & ui::ControlModifier) ? ui::CopyAction : ui::NoAction);
-    const bool allowed = m_model.canDropUrls(urls, row, action);
+    const uint32_t answer = m_model.dropActions(urls, row, sourceActions);
+    const bool allowed = answer != ui::NoAction;
     if (target != m_dropTargetIndex || allowed != m_dropTargetAllowed) {
         m_dropTargetIndex = target;
         m_dropTargetAllowed = allowed;
         stateChanged();
     }
-    return allowed;
+    return answer;
 }
 
 void FolderView::clearDropTarget()
@@ -756,8 +763,7 @@ uint32_t FolderView::dragUpdate(const ui::DragEvent& event)
     updateDragScrollPosition(event.position.y);
     if (!m_dropUrlsKnown)
         return ui::MoveAction;
-    updateDropTarget(m_dropUrls, m_dropSourceActions, event.modifiers, event.position);
-    return dropActionFor(event.modifiers, m_dropSourceActions, ui::NoAction);
+    return takenWhenRefused(updateDropTarget(m_dropUrls, m_dropSourceActions, event.position), m_dropSourceActions);
 }
 
 void FolderView::dragLeave()
@@ -769,7 +775,8 @@ void FolderView::dragLeave()
 uint32_t FolderView::drop(const ui::DragEvent& event)
 {
     stopDragScroll();
-    const uint32_t action = dropActionFor(event.modifiers, m_dropSourceActions, ui::NoAction);
+    const uint32_t answer = m_model.dropActions(m_dropUrls, dropRowAt(toContent(event.position)), m_dropSourceActions);
+    const uint32_t action = ui::takenDropAction(takenWhenRefused(answer, m_dropSourceActions), event.offer->action());
     dropAt(m_dropUrls, action, event.position);
     return action;
 }
